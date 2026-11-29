@@ -24,6 +24,7 @@
 #include <asm/semaphore.h>
 #include <asm/ps2/sifdefs.h>
 #include <asm/ps2/siflock.h>
+#include <asm/ps2/loadfile.h>
 #include <asm/ps2/romver.h>
 
 #define ROM0_BASE	0x1fc00000
@@ -40,6 +41,7 @@
 #define SCMD_OPEN_CFG	0x40		/* MECHACON OpenConfig */
 #define SCMD_READ_CFG	0x41		/* MECHACON ReadConfig */
 #define SCMD_CLOSE_CFG	0x43		/* MECHACON CloseConfig */
+#define SCMD_CONSOLE_ID	0x45		/* MECHACON ReadConsoleID */
 #define SCMD_STAT_ERR	0x80
 #define SCMD_RETRY	5
 
@@ -210,6 +212,39 @@ int ps2_rom_read_version(int rom, const char *name, char *buf, int len)
 
 EXPORT_SYMBOL(ps2_rom_read_version);
 
+int ps2_rom_read_extinfo(int rom, char *buf, int len)
+{
+	unsigned long base;
+	u32 off, size;
+	u8 raw[64];
+	int i, n;
+
+	if (len <= 1)
+		return -EINVAL;
+	if (rom == 0)
+		base = ROM0_BASE;
+	else {
+		if (*(volatile u32 *)KSEG1ADDR(SSBUS_DEV1_ADDR) != ROM1_BASE)
+			return -ENODEV;
+		base = ROM1_BASE;
+	}
+	if (rom_find(base, "EXTINFO", &off, &size) || size <= 16)
+		return -ENOENT;
+	n = size - 16;
+	if (n > (int)sizeof(raw))
+		n = sizeof(raw);
+	rom_read(base, off + 16, raw, n);
+	for (i = 0; i < n && i < len - 1; i++) {
+		if (raw[i] < 0x20 || raw[i] > 0x7e || raw[i] == ',')
+			break;
+		buf[i] = raw[i];
+	}
+	buf[i] = '\0';
+	return i ? 0 : -ENOENT;
+}
+
+EXPORT_SYMBOL(ps2_rom_read_extinfo);
+
 int ps2_region_params(u8 *params)
 {
 	static DECLARE_MUTEX(sem);
@@ -253,6 +288,146 @@ int ps2_region_params(u8 *params)
 }
 
 EXPORT_SYMBOL(ps2_region_params);
+
+int ps2_mechacon_version(u8 *ver)
+{
+	static DECLARE_MUTEX(sem);
+	static u8 cache[4];
+	static int status = 1;		/* 1: not read yet */
+	static const u8 mv_sub = 0;
+	ps2sif_lock_t *lock;
+	struct scmd_arg *arg;
+	unsigned long page;
+	u8 *out;
+	int rv;
+
+	down(&sem);
+	if (status != 1)
+		goto out;
+	status = -ENODEV;
+	if ((lock = ps2sif_getlock(PS2LOCK_CDVD)) == NULL)
+		goto out;
+	if ((page = __get_free_page(GFP_KERNEL)) == 0) {
+		status = 1;		/* try again later */
+		goto out;
+	}
+	arg = (struct scmd_arg *)page;
+	out = (u8 *)page + 64;
+
+	ps2sif_lock(lock, "mechaver");
+	if (scmd_bind() == 0 &&
+	    scmd_apply_retry(arg, out, SCMD_MV, &mv_sub, 1) == 0) {
+		memcpy(cache, out, 4);
+		status = 0;
+	}
+	ps2sif_unlock(lock);
+	free_page(page);
+ out:
+	if ((rv = status) == 0)
+		memcpy(ver, cache, 4);
+	up(&sem);
+	return rv == 1 ? -ENOMEM : rv;
+}
+
+EXPORT_SYMBOL(ps2_mechacon_version);
+
+int ps2_console_id(u8 *cid)
+{
+	static DECLARE_MUTEX(sem);
+	static u8 cache[8];
+	static int status = 1;		/* 1: not read yet */
+	static const u8 cid_sub = SCMD_CONSOLE_ID;
+	ps2sif_lock_t *lock;
+	struct scmd_arg *arg;
+	unsigned long page;
+	u8 *out;
+	int rv;
+
+	down(&sem);
+	if (status != 1)
+		goto out;
+	status = -ENODEV;
+	if ((lock = ps2sif_getlock(PS2LOCK_CDVD)) == NULL)
+		goto out;
+	if ((page = __get_free_page(GFP_KERNEL)) == 0) {
+		status = 1;
+		goto out;
+	}
+	arg = (struct scmd_arg *)page;
+	out = (u8 *)page + 64;
+
+	ps2sif_lock(lock, "conserial");
+	if (scmd_bind() == 0 &&
+	    scmd_apply_retry(arg, out, SCMD_MV, &cid_sub, 1) == 0) {
+		memcpy(cache, out + 1, 8);
+		status = 0;
+	}
+	ps2sif_unlock(lock);
+	free_page(page);
+ out:
+	if ((rv = status) == 0)
+		memcpy(cid, cache, 8);
+	up(&sem);
+	return rv == 1 ? -ENOMEM : rv;
+}
+
+EXPORT_SYMBOL(ps2_console_id);
+
+int ps2_console_serial(u32 *serial)
+{
+	u8 cid[8];
+	int rv;
+
+	rv = ps2_console_id(cid);
+	if (rv == 0)
+		*serial = ((u32)cid[6] << 16) | ((u32)cid[5] << 8) | (u32)cid[4];
+	return rv;
+}
+
+EXPORT_SYMBOL(ps2_console_serial);
+
+/* Minimal ET_IOP_REL IRX: _start returns ((CP0_PRId & 0xff) << 2) | 1 */
+static const u8 iop_prid_irx[188] = {
+	0x7f, 0x45, 0x4c, 0x46, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x80, 0xff, 0x08, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x34, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x01, 0x10, 0x00, 0x00, 0x34, 0x00, 0x20, 0x00, 0x02, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x70, 0x98, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x24, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+	0x04, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00,
+	0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x78, 0x02, 0x40, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x42, 0x30, 0x80, 0x10, 0x02, 0x00,
+	0x08, 0x00, 0xe0, 0x03, 0x01, 0x00, 0x42, 0x34, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x01, 0x01, 0x69, 0x6f, 0x70, 0x5f, 0x70, 0x72, 0x69, 0x64, 0x00, 0x00,
+};
+
+int ps2_iop_revision(int *rev)
+{
+	static DECLARE_MUTEX(sem);
+	static int cache;
+	static int status = 1;
+	int modres = 0;
+	int rv;
+
+	down(&sem);
+	if (status == 1) {
+		rv = ps2_load_module_buffer(iop_prid_irx, sizeof(iop_prid_irx),
+					    NULL, 0, &modres);
+		if (rv >= 0 && (modres & 3) == 1) {
+			cache = (modres >> 2) & 0xff;
+			status = 0;
+		} else {
+			status = rv < 0 ? rv : -EIO;
+		}
+	}
+	if ((rv = status) == 0)
+		*rev = cache;
+	up(&sem);
+	return rv;
+}
+
+EXPORT_SYMBOL(ps2_iop_revision);
 
 static int scmd_close_cfg(struct scmd_arg *arg, u8 *out)
 {

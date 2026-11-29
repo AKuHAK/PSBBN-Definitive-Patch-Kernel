@@ -16,6 +16,12 @@
 extern int ps2_rom_read_version(int rom, const char *name, char *buf, int len);
 
 /*
+ * Read the build timestamp from rom0:EXTINFO (first token after the 16-byte
+ * header, e.g. "20030822-152237"). Returns 0, or -ENOENT/-ENODEV on error.
+ */
+extern int ps2_rom_read_extinfo(int rom, char *buf, int len);
+
+/*
  * Region parameters of the MECHACON, read once and kept.  Slim consoles
  * (MECHACON 6.0 and later) only; others get -ENODEV.  Takes the CDVD lock
  * and sleeps.
@@ -25,6 +31,24 @@ extern int ps2_rom_read_version(int rom, const char *name, char *buf, int len);
 #define PS2_REGION_OSDLANG	4	/* its default language, "eng" etc. */
 #define PS2_REGION_DVD		8	/* DVD player region letter */
 extern int ps2_region_params(u8 *params);
+
+/*
+ * MECHACON version from S-command 0x03:00 (4 bytes: region/status, major,
+ * minor, system type), read once and kept. Takes the CDVD lock and sleeps.
+ */
+extern int ps2_mechacon_version(u8 *ver);
+
+/*
+ * Console ID (8 bytes) from S-command 0x03:45 (ModelID in bytes 0..1,
+ * serial number in bytes 4..6).
+ */
+extern int ps2_console_id(u8 *cid);
+extern int ps2_console_serial(u32 *serial);
+
+/*
+ * IOP CP0 PRId revision (low 8 bits), read once via a tiny non-resident IRX.
+ */
+extern int ps2_iop_revision(int *rev);
 
 /*
  * TV system from MECHACON Config 0 (EEGS) Block 1.
