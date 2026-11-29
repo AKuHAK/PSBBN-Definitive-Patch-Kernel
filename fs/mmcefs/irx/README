@@ -12,13 +12,18 @@ running.  Install them on the PS2 root filesystem:
   file          source                                         sha256
   iomanX.irx    ps2sdk v2.0.0 + PSBBN compat, no-op shutdown   b38759959baf67f15a2651d80f562c89e14fea688034006ef536b9e3e218009d
   fileXio.irx   ps2sdk, ps2dev release v2.0.0 (2026-05-17)     d158651ca5fcf623e12913a27d0ab1b7f94b03c9e700e7bcc223cf898a7e6711
-  mmceman.irx   ps2-mmce/mmceman + PSBBN/SIO2/VFS fixes        d60b73eb85910869e9b97061ed4c45094f18c9e96574390707f214b6fedbc247
+  mmceman.irx   AKuHAK/mmceman renavi (OLD_MODLOAD=1)          10de7579aed01341696d6b8f4741576666b271d541967aada9c8f1e64aa84c23
   poweroff.irx  ps2sdk v2.0.0                                  2de34ce2aa4f2f65d74594c27282ccf036083b49dd8a167849dbba3c7ba1ad5d
 
 iomanX.irx and fileXio.irx are part of ps2sdk (https://github.com/ps2dev/ps2sdk),
 licensed under the Academic Free License 2.0 (LICENSE.ps2sdk).
 mmceman.irx is by the MMCE authors (https://github.com/ps2-mmce/mmceman),
-licensed under the MIT license (LICENSE.mmceman).
+licensed under the MIT license (LICENSE.mmceman).  It is built from source,
+branch renavi of https://github.com/AKuHAK/mmceman: upstream main (SIO2
+event-channel locking and polled transfers), the VFS return code fixes
+(dread end of directory, getstat -ENOENT) and devctl GETFREE (command 0x54,
+free space for statfs), with `make OLD_MODLOAD=1` because MODLOAD 1.5 in the
+PSBBN IOPRP passes no ModuleInfo_t to _start.
 
 iomanX.irx: shutdown() (export 2) is patched to return 1 without calling
 unhook_ioman().  loadcore calls it when the IOP reboots, and unhook_ioman()

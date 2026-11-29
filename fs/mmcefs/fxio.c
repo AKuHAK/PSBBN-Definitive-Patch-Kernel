@@ -30,6 +30,7 @@ enum {
 	FILEXIO_OPEN = 9, FILEXIO_CLOSE, FILEXIO_READ, FILEXIO_WRITE,
 	FILEXIO_RMDIR = 15, FILEXIO_GETSTAT,
 	FILEXIO_RENAME = 21,
+	FILEXIO_DEVCTL = 24,
 	FILEXIO_LSEEK64 = 28, FILEXIO_MKDIR, FILEXIO_REMOVE
 };
 
@@ -94,6 +95,26 @@ struct fx_getstat_pkt {
 	u32	stat;
 };
 
+/* fxio_devctl_packet: CTL_BUF_SIZE (2048) name and argument */
+#define FX_CTL_BUF	2048
+struct fx_devctl_pkt {
+	char	name[FX_CTL_BUF];
+	u8	arg[FX_CTL_BUF];
+	int	cmd;
+	int	arglen;
+	u32	buf;
+	int	buflen;
+	u32	intr_data;	/* the IOP DMAs a struct fx_ctl_ret here */
+};
+
+/* fxio_ctl_return_pkt */
+struct fx_ctl_ret {
+	u32	dest;
+	int	len;
+	u8	buf[FX_CTL_BUF];
+	int	padding[2];
+};
+
 struct fx_dread_pkt {
 	int	fd;
 	u32	dirent;
@@ -108,7 +129,7 @@ static int fx_bound;
  * come from the page allocator; every member is 64-byte aligned.
  */
 struct fx_bufs {
-	u32		sbuf[1024 / 4];
+	u32		sbuf[4160 / 4];	/* fits struct fx_devctl_pkt */
 	u32		rbuf[64 / 4];
 	struct fx_rests	rests;
 	u8		pad[256 - sizeof(struct fx_rests)];
@@ -439,4 +460,39 @@ int fx_rename(const char *from, const char *to)
 	strcpy(p->to, to);
 	rv = fx_call(FILEXIO_RENAME, sizeof(*p), 4);
 	return rv ? rv : fx_errno((int)fx_rbuf[0]);
+}
+
+/* devctl on the IOP; up to buflen (<= 2048) bytes of output land in buf */
+int fx_devctl(const char *name, int cmd, const void *arg, int arglen,
+	      void *buf, int buflen)
+{
+	struct fx_devctl_pkt *p = (struct fx_devctl_pkt *)fx_sbuf;
+	struct fx_ctl_ret *ret = (struct fx_ctl_ret *)fx_iobuf;
+	int rv;
+
+	if (strlen(name) >= sizeof(p->name))
+		return -ENAMETOOLONG;
+	if (arglen < 0 || arglen > FX_CTL_BUF || buflen < 0 ||
+	    buflen > FX_CTL_BUF)
+		return -EINVAL;
+	memset(p, 0, sizeof(*p));
+	strcpy(p->name, name);
+	if (arglen)
+		memcpy(p->arg, arg, arglen);
+	p->cmd = cmd;
+	p->arglen = arglen;
+	p->buf = virt_to_phys(ret->buf);
+	p->buflen = buflen;
+	p->intr_data = virt_to_phys(ret);
+	if (buflen)
+		dma_cache_wback_inv((unsigned long)ret, sizeof(*ret));
+	rv = fx_call(FILEXIO_DEVCTL, sizeof(*p), 4);
+	if (rv)
+		return rv;
+	rv = fx_errno((int)fx_rbuf[0]);
+	if (rv < 0 || !buflen)
+		return rv;
+	dma_cache_inv((unsigned long)ret, sizeof(*ret));
+	memcpy(buf, ret->buf, buflen);
+	return rv;
 }

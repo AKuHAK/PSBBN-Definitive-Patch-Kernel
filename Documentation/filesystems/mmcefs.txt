@@ -52,11 +52,17 @@ Limitations
 
 These come from the MMCE protocol and mmceman, not from Linux:
 
-- rename is not supported (EOPNOTSUPP).  Copy and delete instead.
+- rename needs mmceman and card firmware with the rename command (0x4e);
+  older ones fail it with EOPNOTSUPP.  Copy and delete instead.
 - Truncating is limited to emptying a file or making it longer.
 - Owners, permissions and timestamps cannot be changed on the card; such
   changes are accepted but only kept in memory.
-- Free space is not reported (df shows 0).
+- Size and free space (statfs, df) come from devctl GETFREE (MMCE FS
+  command 0x54).  Firmware without it (SD2PSX before this command,
+  MemCard PRO2) reports nothing and df shows 0.  The first query on a
+  large FAT32 card can take a few seconds while the card counts free
+  clusters; other card access waits meanwhile.  Results are cached for
+  5 seconds.
 - File names are passed to the card unchanged (UTF-8) and compared
   without regard to ASCII case, as on FAT; \ : * ? " < > | and control
   characters cannot be used.

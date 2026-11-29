@@ -64,12 +64,31 @@ struct fx_dirent {
 	u32	privdata;
 };
 
+/*
+ * mmceman devctl MMCE_DEVCTL_GETFREE (MMCE FS command 0x54, subcommand 1):
+ * volume size and free space.  -EAGAIN while the card is still counting
+ * free clusters; firmware without the command makes it fail with -EIO.
+ */
+#define MMCE_DEVCTL_GETFREE	0x5401
+struct fx_free_space {
+	u32	total_lo, total_hi;	/* bytes */
+	u32	free_lo, free_hi;	/* bytes */
+	u32	cluster_size;
+	u32	reserved;
+};
+
 struct mmcefs_sb_info {
 	int		slot;		/* 0 or 1: device "mmce0:" / "mmce1:" */
 	uid_t		uid;
 	gid_t		gid;
 	unsigned short	fmask;
 	unsigned short	dmask;
+	/* statfs cache, under fx_lock() */
+	int		free_state;	/* 0 unknown, 1 valid, -1 unsupported */
+	unsigned long	free_time;	/* jiffies of the last query */
+	long		f_bsize;
+	long		f_blocks;
+	long		f_bfree;
 };
 
 struct mmcefs_inode_info {
@@ -112,6 +131,8 @@ extern int fx_mkdir(const char *path, int mode);
 extern int fx_rmdir(const char *path);
 extern int fx_remove(const char *path);
 extern int fx_rename(const char *from, const char *to);
+extern int fx_devctl(const char *name, int cmd, const void *arg, int arglen,
+		     void *buf, int buflen);
 
 /* super.c */
 extern char *mmcefs_build_path(struct dentry *dentry);

@@ -168,12 +168,89 @@ static void mmcefs_put_super(struct super_block *sb)
 	sb->u.generic_sbp = NULL;
 }
 
+#define MMCEFS_FREE_TTL		(5 * HZ)	/* reuse a result this long */
+#define MMCEFS_FREE_RETRY	(60 * HZ)	/* after "unsupported" */
+#define MMCEFS_FREE_POLLS	50		/* busy answers, ~10 s */
+
+/*
+ * Ask the card for its size and free space (devctl GETFREE, new in the
+ * MMCE FS protocol).  The first query on a big FAT32 card can take
+ * seconds: the card counts free clusters in the background and answers
+ * busy.  fx_lock() stays held while we ask again, because any other MMCE
+ * command would block the card until the count is done and time out.
+ * Firmware without the command (older SD2PSX, MemCard PRO2) fails the
+ * devctl; then statfs reports zeros as before and asks again later.
+ */
+static void mmcefs_update_free(struct super_block *sb)
+{
+	struct mmcefs_sb_info *sbi = MMCEFS_SB(sb);
+	struct fx_free_space fs;
+	char dev[8];
+	int i, rv, shift;
+
+	if (sbi->free_state > 0 &&
+	    time_before(jiffies, sbi->free_time + MMCEFS_FREE_TTL))
+		return;
+	if (sbi->free_state < 0 &&
+	    time_before(jiffies, sbi->free_time + MMCEFS_FREE_RETRY))
+		return;
+
+	strcpy(dev, "mmce0:");
+	dev[4] = '0' + sbi->slot;
+	for (i = 0; ; i++) {
+		rv = fx_devctl(dev, MMCE_DEVCTL_GETFREE, NULL, 0, &fs,
+			       sizeof(fs));
+		if (rv != -EAGAIN || i >= MMCEFS_FREE_POLLS)
+			break;
+		set_current_state(TASK_UNINTERRUPTIBLE);
+		schedule_timeout(HZ / 10);
+	}
+	sbi->free_time = jiffies;
+	if (rv == -EAGAIN)
+		return;			/* still counting: ask on the next call */
+	if (rv < 0) {
+		if (sbi->free_state >= 0)
+			printk(KERN_INFO "mmcefs: %s: no free space info "
+			       "from the card (%d)\n", dev, rv);
+		sbi->free_state = -1;
+		return;
+	}
+
+	/* blocks must fit in a long: grow the block size if needed */
+	shift = 9;
+	while (shift < 30 && (1U << shift) < fs.cluster_size)
+		shift++;
+	while (shift < 30 && (fs.total_hi >> shift ||
+	       ((fs.total_hi << (32 - shift)) | (fs.total_lo >> shift)) >
+	       0x7fffffffU))
+		shift++;
+	sbi->f_bsize = 1L << shift;
+	sbi->f_blocks = (long)((fs.total_hi << (32 - shift)) |
+			       (fs.total_lo >> shift));
+	sbi->f_bfree = (long)((fs.free_hi << (32 - shift)) |
+			      (fs.free_lo >> shift));
+	if (sbi->f_bfree > sbi->f_blocks)
+		sbi->f_bfree = sbi->f_blocks;
+	sbi->free_state = 1;
+}
+
 static int mmcefs_statfs(struct super_block *sb, struct statfs *buf)
 {
-	/* the MMCE protocol does not report capacity or free space */
+	struct mmcefs_sb_info *sbi = MMCEFS_SB(sb);
+
 	buf->f_type = MMCEFS_SUPER_MAGIC;
 	buf->f_bsize = 512;
 	buf->f_namelen = MMCEFS_NAME_MAX;
+
+	fx_lock();
+	mmcefs_update_free(sb);
+	if (sbi->free_state > 0) {
+		buf->f_bsize = sbi->f_bsize;
+		buf->f_blocks = sbi->f_blocks;
+		buf->f_bfree = sbi->f_bfree;
+		buf->f_bavail = sbi->f_bfree;
+	}
+	fx_unlock();
 	return 0;
 }
 
@@ -365,7 +442,7 @@ static struct super_block *mmcefs_read_super(struct super_block *sb,
 	sbi = kmalloc(sizeof(*sbi), GFP_KERNEL);
 	if (!sbi)
 		return NULL;
-	sbi->slot = 0;
+	memset(sbi, 0, sizeof(*sbi));
 	sbi->uid = current->uid;
 	sbi->gid = current->gid;
 	sbi->fmask = sbi->dmask = current->fs->umask;
