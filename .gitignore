@@ -1,15 +1,14 @@
 # Compiled kernel and outputs
 vmlinux
 System.map
-rootfs/
-boot/
+/rootfs/
+/boot/
 *.tar
 *.tar.gz
 
 # Objects and libraries
 *.o
 *.a
-*.s
 
 # Generated MontaVista build targets
 .hhl_cross_compile
@@ -57,3 +56,10 @@ tests/lba48-qemu/work/
 
 # Generated from fs/mmcefs/irx/*.irx
 fs/mmcefs/irx_blobs.h
+
+# Kbuild flag/dependency artifacts
+*.flags
+.hdepend
+/.version
+arch/mips/tools/offset.h
+include/linux/compile.h
