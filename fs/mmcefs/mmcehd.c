@@ -84,6 +84,7 @@ static struct gendisk mmcehd_gendisk;
 static DECLARE_WAIT_QUEUE_HEAD(mmcehd_wait);
 
 static unsigned long st_reads, st_writes, st_rsect, st_wsect, st_errors;
+static unsigned long st_retries;
 static unsigned long st_busy;		/* jiffies spent in transfers */
 static int st_unknown_ioctls;
 
@@ -317,7 +318,7 @@ static void mmcehd_copy(struct buffer_head **bhp, unsigned int *offp,
 	*offp = off;
 }
 
-static int mmcehd_transfer(struct request *req)
+static int mmcehd_transfer_once(struct request *req)
 {
 	struct buffer_head *bh = req->bh;
 	unsigned int off = 0, n;
@@ -362,6 +363,33 @@ static int mmcehd_transfer(struct request *req)
 	rv = 0;
 out:
 	fx_unlock();
+	return rv;
+}
+
+/*
+ * A single MMCE command can fail (SIO2 timeout, a card busy with another
+ * command, e.g. one it does not know).  One failed request used to kill
+ * ext3 on the image and with it bn, so try again a few times.
+ */
+#define MMCEHD_TRIES	5
+
+static int mmcehd_transfer(struct request *req)
+{
+	int i, rv;
+
+	for (i = 0; ; i++) {
+		rv = mmcehd_transfer_once(req);
+		if (!rv || i + 1 >= MMCEHD_TRIES)
+			break;
+		st_retries++;
+		if (st_retries <= 20)
+			printk(KERN_WARNING "mmcehd: %s of %lu sectors at %lu "
+			       "failed (%d), retry %d\n",
+			       req->cmd == WRITE ? "write" : "read",
+			       req->nr_sectors, req->sector, rv, i + 1);
+		set_current_state(TASK_UNINTERRUPTIBLE);
+		schedule_timeout(HZ / 5 * (i + 1));
+	}
 	return rv;
 }
 
@@ -562,10 +590,10 @@ static int mmcehd_proc(char *page, char **start, off_t off, int count,
 
 	len = sprintf(page,
 		"image\t%s\nsectors\t%lu\nreads\t%lu\nread_sectors\t%lu\n"
-		"writes\t%lu\nwrite_sectors\t%lu\nerrors\t%lu\n"
+		"writes\t%lu\nwrite_sectors\t%lu\nerrors\t%lu\nretries\t%lu\n"
 		"busy_ms\t%lu\nopen\t%s\n",
 		mmcehd_path, mmcehd_capacity, st_reads, st_rsect, st_writes,
-		st_wsect, st_errors, st_busy * 1000 / HZ,
+		st_wsect, st_errors, st_retries, st_busy * 1000 / HZ,
 		mmcehd_fd >= 0 ? "yes" : "no (closed for reboot)");
 	if (off >= len) {
 		*eof = 1;
