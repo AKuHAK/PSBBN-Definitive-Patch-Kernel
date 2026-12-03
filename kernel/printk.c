@@ -34,7 +34,8 @@
 #elif defined(CONFIG_SMP)
 #define LOG_BUF_LEN	(32768)
 #else	
-#define LOG_BUF_LEN	(16384)			/* This must be a power of two */
+#define LOG_BUF_LEN	(65536)			/* This must be a power of two; 64K keeps the
+					   whole PS2 boot for /var/log/hw reports */
 #endif
 
 #define LOG_BUF_MASK	(LOG_BUF_LEN-1)
