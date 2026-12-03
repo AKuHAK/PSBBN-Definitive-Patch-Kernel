@@ -169,7 +169,6 @@ static void mmcefs_put_super(struct super_block *sb)
 }
 
 #define MMCEFS_FREE_TTL		(5 * HZ)	/* reuse a result this long */
-#define MMCEFS_FREE_RETRY	(60 * HZ)	/* after "unsupported" */
 #define MMCEFS_FREE_POLLS	50		/* busy answers, ~10 s */
 
 /*
@@ -181,6 +180,20 @@ static void mmcefs_put_super(struct super_block *sb)
  * Firmware without the command (older SD2PSX, MemCard PRO2) fails the
  * devctl; then statfs reports zeros as before and asks again later.
  */
+/*
+ * GETFREE is off unless the kernel command line has "mmcefree": firmware
+ * without the command (stock SD2PSX) left the card unable to answer the
+ * next command, and a failed read of the boot image took down ext3 and bn.
+ */
+static int mmcefs_getfree;
+
+static int __init mmcefs_getfree_setup(char *str)
+{
+	mmcefs_getfree = 1;
+	return 1;
+}
+__setup("mmcefree", mmcefs_getfree_setup);
+
 static void mmcefs_update_free(struct super_block *sb)
 {
 	struct mmcefs_sb_info *sbi = MMCEFS_SB(sb);
@@ -191,8 +204,12 @@ static void mmcefs_update_free(struct super_block *sb)
 	if (sbi->free_state > 0 &&
 	    time_before(jiffies, sbi->free_time + MMCEFS_FREE_TTL))
 		return;
-	if (sbi->free_state < 0 &&
-	    time_before(jiffies, sbi->free_time + MMCEFS_FREE_RETRY))
+	/*
+	 * Firmware that does not know GETFREE answered with an error once:
+	 * never ask again on this mount.  An unknown command leaves some cards
+	 * unable to answer the next one, which broke reads of the boot image.
+	 */
+	if (!mmcefs_getfree || sbi->free_state < 0)
 		return;
 
 	strcpy(dev, "mmce0:");
