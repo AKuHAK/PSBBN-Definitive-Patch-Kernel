@@ -42,6 +42,7 @@ extern void ps2_halt(int);
 
 /* setup.c */
 extern int ps2_pccard_present;
+extern int ps2_deckard_test;	/* drivers/ps2/deckard.c */
 extern int ps2_pcic_type;
 extern struct ps2_sysconf *ps2_sysconf;
 extern spinlock_t ps2_sysconf_lock;

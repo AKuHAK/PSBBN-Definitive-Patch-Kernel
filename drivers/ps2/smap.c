@@ -2850,6 +2850,7 @@ smap_init_thread(void *arg)
 }
 
 extern int ps2_pccard_present;
+extern int ps2_deckard_test;	/* deckard.c: Ethernet via the IOP instead */
 
 int
 smap_probe(struct net_device *net_dev)
@@ -2861,7 +2862,7 @@ smap_probe(struct net_device *net_dev)
 	if (net_dev == NULL)
 		modflag = 1;
 
-	if (ps2_pccard_present != 0x0100) {
+	if (ps2_pccard_present != 0x0100 || ps2_deckard_test) {
 		printk("PlayStation 2 HDD/Ethernet device NOT present.\n");
 		return(-ENODEV);
 	}

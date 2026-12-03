@@ -33,6 +33,10 @@ static ohci_t *ps2_ohci;
 static int __init ps2_ohci_init(void)
 {
 	int ret;
+	extern int ps2_deckard_usb_setup(void);
+
+	/* Deckard (SCPH-75000+): USB interrupts by SIF, see drivers/ps2/deckard.c */
+	ps2_deckard_usb_setup();
 
 	/*
 	 * attach OHCI device

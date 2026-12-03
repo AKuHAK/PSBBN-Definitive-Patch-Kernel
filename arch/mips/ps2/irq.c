@@ -321,7 +321,8 @@ static inline void sbus_leave_irq(void)
 		outw(mask, SBUS_AIF_INTEN);
 	}
 #endif
-	if (ps2_pccard_present == 0x0100) {
+	/* not when ps2dev9 on the IOP owns the mask (drivers/ps2/deckard.c) */
+	if (ps2_pccard_present == 0x0100 && !ps2_deckard_test) {
 		mask = inw(SPD_R_INTR_ENA);
 		outw(0, SPD_R_INTR_ENA);
 		outw(mask, SPD_R_INTR_ENA);

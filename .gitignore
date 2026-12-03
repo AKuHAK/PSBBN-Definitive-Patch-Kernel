@@ -63,3 +63,4 @@ fs/mmcefs/irx_blobs.h
 /.version
 arch/mips/tools/offset.h
 include/linux/compile.h
+drivers/ps2/deckard_irx.h

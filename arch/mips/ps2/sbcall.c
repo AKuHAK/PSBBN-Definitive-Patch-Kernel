@@ -17,6 +17,7 @@
 #include <linux/module.h>
 #include <asm/io.h>
 #include <asm/ps2/irq.h>
+#include <asm/ps2/speed.h>
 #include <asm/ps2/sifdefs.h>
 #include <asm/ps2/sbcall.h>
 #include "ps2.h"
@@ -338,7 +339,19 @@ void handleRPCIRQ(iop_sifCmdBufferIrq_t *sifCmdBufferIrq, void *arg)
 {
 	extern void handleSimulatedIRQ(int irq);
 
-	handleSimulatedIRQ(sifCmdBufferIrq->data[0]);
+	int irq = sifCmdBufferIrq->data[0];
+
+	handleSimulatedIRQ(irq);
+	/*
+	 * ATA interrupt forwarded by smapnm.irx (drivers/ps2/deckard.c), which
+	 * masked the ATA bits on the IOP until it is handled: unmask them.
+	 */
+	if (irq == IRQ_SBUS_PCIC) {
+		u16 mask = *SPD_R_INTR_ENA;
+
+		if ((mask & 3) != 3)
+			*SPD_R_INTR_ENA = mask | 3;
+	}
 }
 
 static void handlePowerOff(void *sifCmdBuffer, void *arg)

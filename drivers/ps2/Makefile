@@ -15,7 +15,7 @@ obj-m				:=
 obj-n				:=
 obj-				:=
 
-export-objs			= mc.o pad.o
+export-objs			= mc.o pad.o deckard.o
 
 ps2pad-objs			:= pad.o
 ps2js-objs			:= joystick.o
@@ -41,6 +41,7 @@ obj-$(CONFIG_PS2_ETHER_SMAP)	+= ps2smap.o
 obj-$(CONFIG_PS2_ETHER_SMAP)	+= ps2smaprpc.o
 obj-$(CONFIG_PS2_PS2DEV)	+= ps2devmod.o
 obj-y				+= mcfs/ps2mcfsarc.o
+obj-y				+= deckard.o
 
 include $(TOPDIR)/Rules.make
 
@@ -66,3 +67,15 @@ ps2smaprpc.o: $(ps2smaprpc-objs)
 	$(LD) -r -o $@ $(ps2smaprpc-objs)
 ps2devmod.o: $(ps2dev-objs)
 	$(LD) -r -o $@ $(ps2dev-objs)
+
+ifdef DECKARD_TEST
+CFLAGS_deckard.o += -DDECKARD_TEST
+endif
+
+DECKARD_IRX := irx/irqrelay.irx irx/ps2dev9.irx irx/netman.irx irx/smap.irx \
+	       irx/smapnm.irx
+
+deckard.o: deckard_irx.h
+
+deckard_irx.h: $(DECKARD_IRX) $(TOPDIR)/fs/mmcefs/irx2c.sh
+	$(CONFIG_SHELL) $(TOPDIR)/fs/mmcefs/irx2c.sh $(DECKARD_IRX) > $@.tmp && mv $@.tmp $@

@@ -1,0 +1,20 @@
+IOP modules built into the kernel for "Deckard" consoles (drivers/ps2/deckard.c).
+The .irx files are generated; the kernel build turns them into deckard_irx.h.
+
+  irqrelay.irx  irqrelay/  own code: IOP USB interrupt -> SIF command 0x20.
+                With the argument "dev9" it only releases the DEV9 interrupt
+                held by the relay module of BB.ELF's IOP image, so that
+                ps2dev9 can own it (loaded first, not resident).
+  ps2dev9.irx   ps2sdk $PS2SDK/iop/irx (md5 4ed19dcd); BB.ELF's IOP image has
+                no dev9 library.
+  netman.irx    ps2sdk $PS2SDK/iop/irx, unchanged.
+  smap.irx      ps2sdk $PS2SDK/iop/irx, unchanged (SMAP driver, all PHYs).
+  smapnm.irx    smapnm/  own code: NETMAN protocol stack that speaks the
+                kernelloader smaprpc protocol to drivers/ps2/smaprpc.c;
+                forwards ATA interrupts to the EE (SIF command 0x20, IRQ 41).
+
+Test build for PCSX2 or any console: make vmlinux DECKARD_TEST=1 takes this
+path without a Deckard IOP (EE SMAP driver off).
+
+ps2sdk: github.com/ps2dev/ps2sdk (image localhost/ps2build, Nov 2026).
+Own modules: cd irqrelay (or smapnm) && make, copy the .irx up here.

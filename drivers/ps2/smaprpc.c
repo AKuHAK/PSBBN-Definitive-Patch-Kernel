@@ -242,7 +242,8 @@ static void smaprpc_start_xmit2(struct smaprpc_chan *smap)
 		spin_unlock_irqrestore(&smap->spinlock, flags);
 	} else {
 		wait_for_completion(&compl);
-
+		smap->net_stats.tx_packets++;
+		smap->net_stats.tx_bytes += skb->len;
 		dev_kfree_skb(skb);
 	}
 	up(&smap->smap_rpc_sema);
@@ -447,6 +448,8 @@ static void handleSmapIRQ(iop_sifCmdSmapIrq_t * pkt, void *arg)
 	skb_reserve(skb, 2);		/* 16 byte align the data fields */
 	eth_copy_and_sum(skb, data, pkt->size, 0);
 	skb_put(skb, pkt->size);
+	smap->net_stats.rx_packets++;
+	smap->net_stats.rx_bytes += pkt->size;
 	skb->dev = smap->net_dev;
 	skb->protocol = eth_type_trans(skb, smap->net_dev);
 	smap->net_dev->last_rx = jiffies;
@@ -454,6 +457,8 @@ static void handleSmapIRQ(iop_sifCmdSmapIrq_t * pkt, void *arg)
 }
 
 extern int ps2_pccard_present;
+extern int ps2_deckard_smap_setup(void);
+extern int ps2_deckard_test;
 
 int smaprpc_probe(struct net_device *net_dev)
 {
@@ -464,8 +469,14 @@ int smaprpc_probe(struct net_device *net_dev)
 
 	struct sb_sifaddcmdhandler_arg addcmdhandlerparam;
 
-	if (ps2_pccard_present != 0x0200) {
-		/* normal on fat consoles, which use the smap driver */
+	/*
+	 * 0x0100: DEV9 set up by the loader, smap.c drives SMAP from the EE.
+	 * 0x0200: kernelloader on a slim, smaprpc.irx already on the IOP.
+	 * Otherwise (Sony's loader on a "Deckard" slim reports no DEV9) load
+	 * smaprpc.irx ourselves, see deckard.c.
+	 */
+	if ((ps2_pccard_present == 0x0100 && !ps2_deckard_test) ||
+	    (ps2_pccard_present != 0x0200 && ps2_deckard_smap_setup() != 0)) {
 		printk(KERN_DEBUG "PlayStation 2 HDD/Ethernet device NOT present (slim PSTwo).\n");
 		return (-ENODEV);
 	}
