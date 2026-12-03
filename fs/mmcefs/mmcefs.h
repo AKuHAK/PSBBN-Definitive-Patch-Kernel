@@ -156,4 +156,8 @@ extern struct inode_operations mmcefs_dir_inode_operations;
 extern struct file_operations mmcefs_dir_operations;
 extern struct dentry_operations mmcefs_dentry_ops;
 
+/* mmcecon.c: console on the MMCE's USB port, started by mmcehd_init() */
+extern int mmcecon_wanted(int root_on_mmce);
+extern int mmcecon_init(int root_on_mmce, int (*load_mmceman)(void));
+
 #endif /* _MMCEFS_H */

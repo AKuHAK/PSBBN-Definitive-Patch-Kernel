@@ -128,6 +128,17 @@ static int __init mmcehd_load_irx(const char *name, const u8 *image,
 }
 
 /* Bind fileXio, loading iomanX and fileXio if it is not serving yet */
+static int mmceman_loaded;
+
+static int __init mmcehd_load_mmceman(void)
+{
+	if (mmceman_loaded)
+		return 0;
+	mmceman_loaded = 1;
+	return mmcehd_load_irx("mmceman.irx", irx_mmceman,
+			       sizeof(irx_mmceman));
+}
+
 static int __init mmcehd_prepare_fileio(void)
 {
 	int rv;
@@ -233,7 +244,7 @@ static int __init mmcehd_find_image(void)
 	const char *one[2];
 	const char **paths = defaults;
 	loff_t size;
-	int i, fd = -ENOENT, loaded = 0, parts;
+	int i, fd = -ENOENT, parts;
 
 	if (mmcehd_param[0]) {
 		one[0] = mmcehd_param;
@@ -242,11 +253,9 @@ static int __init mmcehd_find_image(void)
 	}
 	for (i = 0; paths[i]; i++) {
 		fd = mmcehd_open(paths[i]);
-		if (fd == -ENODEV && !loaded) {
+		if (fd == -ENODEV && !mmceman_loaded) {
 			/* no mmceN: device yet */
-			mmcehd_load_irx("mmceman.irx", irx_mmceman,
-					sizeof(irx_mmceman));
-			loaded = 1;
+			mmcehd_load_mmceman();
 			fd = mmcehd_open(paths[i]);
 		}
 		if (fd >= 0) {
@@ -665,8 +674,12 @@ int __init mmcehd_init(void)
 
 	if (mmcehd_root_wanted())
 		mmcehd_wanted = 1;
-	if (!mmcehd_wanted)
+	if (!mmcehd_wanted) {
+		/* "mmcecon" while booting from the HDD (GameStar, debugging) */
+		if (mmcecon_wanted(0) && !fx_init() && !mmcehd_prepare_fileio())
+			mmcecon_init(0, mmcehd_load_mmceman);
 		return 0;
+	}
 	printk(KERN_INFO "mmcehd: looking for the disk image on the MMCE\n");
 	rv = fx_init();		/* normally done by init_mmcefs() */
 	if (rv)
@@ -674,7 +687,10 @@ int __init mmcehd_init(void)
 	mmcehd_stage = kmalloc(FX_IOBUF, GFP_KERNEL);
 	if (!mmcehd_stage)
 		return -ENOMEM;
-	if ((rv = mmcehd_prepare_fileio()) || (rv = mmcehd_find_image())) {
+	rv = mmcehd_prepare_fileio();
+	if (!rv)
+		mmcecon_init(1, mmcehd_load_mmceman);
+	if (rv || (rv = mmcehd_find_image())) {
 		printk(KERN_ERR "mmcehd: no usable disk image, using the "
 		       "internal HDD\n");
 		goto fail;

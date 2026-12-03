@@ -4,7 +4,7 @@
 
 O_TARGET := mmcefs.o
 
-obj-y := super.o namei.o file.o fxio.o mmcehd.o
+obj-y := super.o namei.o file.o fxio.o mmcehd.o mmcecon.o
 obj-m := $(O_TARGET)
 
 include $(TOPDIR)/Rules.make
