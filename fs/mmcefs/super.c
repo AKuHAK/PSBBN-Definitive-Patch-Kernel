@@ -181,18 +181,19 @@ static void mmcefs_put_super(struct super_block *sb)
  * devctl; then statfs reports zeros as before and asks again later.
  */
 /*
- * GETFREE is off unless the kernel command line has "mmcefree": firmware
- * without the command (stock SD2PSX) left the card unable to answer the
+ * Firmware without GETFREE (stock SD2PSX) left the card unable to answer the
  * next command, and a failed read of the boot image took down ext3 and bn.
+ * mmceman.irx now sends it only to cards whose PING lists it and fails the
+ * devctl otherwise, so it is on by default; "nommcefree" turns it off.
  */
-static int mmcefs_getfree;
+static int mmcefs_getfree = 1;
 
 static int __init mmcefs_getfree_setup(char *str)
 {
-	mmcefs_getfree = 1;
+	mmcefs_getfree = 0;
 	return 1;
 }
-__setup("mmcefree", mmcefs_getfree_setup);
+__setup("nommcefree", mmcefs_getfree_setup);
 
 static void mmcefs_update_free(struct super_block *sb)
 {
