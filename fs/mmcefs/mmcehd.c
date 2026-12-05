@@ -68,6 +68,7 @@ static char mmcehd_param[128];
 static char mmcehd_path[128];
 
 static int mmcehd_fd = -1;
+static loff_t mmcehd_pos = -1;		/* current file offset on IOP, or -1 */
 static unsigned long mmcehd_capacity;	/* sectors */
 static u8 *mmcehd_stage;		/* FX_IOBUF bytes */
 
@@ -84,7 +85,7 @@ static struct gendisk mmcehd_gendisk;
 static DECLARE_WAIT_QUEUE_HEAD(mmcehd_wait);
 
 static unsigned long st_reads, st_writes, st_rsect, st_wsect, st_errors;
-static unsigned long st_retries;
+static unsigned long st_retries, st_seeks;
 static unsigned long st_busy;		/* jiffies spent in transfers */
 static int st_unknown_ioctls;
 
@@ -176,14 +177,19 @@ static int mmcehd_read_locked(unsigned long lba, void *buf, int count)
 	loff_t pos = (loff_t)lba << 9;
 	int done = 0, n, want = count << 9;
 
-	if (fx_lseek64(mmcehd_fd, pos, MMCEHD_SEEK_SET) != pos)
+	if (fx_lseek64(mmcehd_fd, pos, MMCEHD_SEEK_SET) != pos) {
+		mmcehd_pos = -1;
 		return -EIO;
+	}
 	while (done < want) {
 		n = fx_read(mmcehd_fd, (u8 *)buf + done, want - done);
-		if (n <= 0)
+		if (n <= 0) {
+			mmcehd_pos = -1;
 			return n < 0 ? n : -EIO;
+		}
 		done += n;
 	}
+	mmcehd_pos = pos + done;
 	return 0;
 }
 
@@ -271,6 +277,7 @@ static int __init mmcehd_find_image(void)
 
 	fx_lock();
 	size = fx_lseek64(fd, 0, MMCEHD_SEEK_END);
+	mmcehd_pos = -1;
 	fx_unlock();
 	if (size < 0 || size < 4 * 1024 * 1024) {
 		printk(KERN_ERR "mmcehd: %s: bad size %Ld\n", mmcehd_path,
@@ -295,6 +302,7 @@ bad:
 	fx_close(fd);
 	fx_unlock();
 	mmcehd_fd = -1;
+	mmcehd_pos = -1;
 	return -EINVAL;
 }
 
@@ -343,9 +351,14 @@ static int mmcehd_transfer_once(struct request *req)
 		rv = -EIO;
 		goto out;
 	}
-	if (fx_lseek64(mmcehd_fd, pos, MMCEHD_SEEK_SET) != pos) {
-		rv = -EIO;
-		goto out;
+	if (pos != mmcehd_pos) {
+		if (fx_lseek64(mmcehd_fd, pos, MMCEHD_SEEK_SET) != pos) {
+			mmcehd_pos = -1;
+			rv = -EIO;
+			goto out;
+		}
+		mmcehd_pos = pos;
+		st_seeks++;
 	}
 	while (left) {
 		n = left > FX_IOBUF ? FX_IOBUF : left;
@@ -353,17 +366,21 @@ static int mmcehd_transfer_once(struct request *req)
 			mmcehd_copy(&bh, &off, mmcehd_stage, n, 1);
 			rv = fx_write(mmcehd_fd, mmcehd_stage, n);
 			if (rv != n) {
+				mmcehd_pos = -1;
 				rv = rv < 0 ? rv : -EIO;
 				goto out;
 			}
+			mmcehd_pos += n;
 		} else {
 			for (done = 0; done < n; done += rv) {
 				rv = fx_read(mmcehd_fd, mmcehd_stage + done,
 					     n - done);
 				if (rv <= 0) {
+					mmcehd_pos = -1;
 					rv = rv < 0 ? rv : -EIO;
 					goto out;
 				}
+				mmcehd_pos += rv;
 			}
 			mmcehd_copy(&bh, &off, mmcehd_stage, n, 0);
 		}
@@ -599,10 +616,10 @@ static int mmcehd_proc(char *page, char **start, off_t off, int count,
 
 	len = sprintf(page,
 		"image\t%s\nsectors\t%lu\nreads\t%lu\nread_sectors\t%lu\n"
-		"writes\t%lu\nwrite_sectors\t%lu\nerrors\t%lu\nretries\t%lu\n"
-		"busy_ms\t%lu\nopen\t%s\n",
+		"writes\t%lu\nwrite_sectors\t%lu\nseeks\t%lu\nerrors\t%lu\n"
+		"retries\t%lu\nbusy_ms\t%lu\nopen\t%s\n",
 		mmcehd_path, mmcehd_capacity, st_reads, st_rsect, st_writes,
-		st_wsect, st_errors, st_retries, st_busy * 1000 / HZ,
+		st_wsect, st_seeks, st_errors, st_retries, st_busy * 1000 / HZ,
 		mmcehd_fd >= 0 ? "yes" : "no (closed for reboot)");
 	if (off >= len) {
 		*eof = 1;
@@ -632,6 +649,7 @@ static int mmcehd_reboot(struct notifier_block *nb, unsigned long code,
 	if (mmcehd_fd >= 0) {
 		fx_close(mmcehd_fd);
 		mmcehd_fd = -1;
+		mmcehd_pos = -1;
 		printk(KERN_INFO "mmcehd: %s closed\n", mmcehd_path);
 	}
 	fx_unlock();
@@ -711,7 +729,7 @@ int __init mmcehd_init(void)
 	blksize_size[MAJOR_NR] = mmcehd_blksizes;
 	hardsect_size[MAJOR_NR] = mmcehd_hardsect;
 	max_sectors[MAJOR_NR] = mmcehd_maxsect;
-	read_ahead[MAJOR_NR] = 8;
+	read_ahead[MAJOR_NR] = 64;
 	q = BLK_DEFAULT_QUEUE(MAJOR_NR);
 	blk_init_queue(q, mmcehd_request);
 	blk_queue_headactive(q, 0);
@@ -754,6 +772,7 @@ fail_close:
 	fx_close(mmcehd_fd);
 	fx_unlock();
 	mmcehd_fd = -1;
+	mmcehd_pos = -1;
 fail:
 	kfree(mmcehd_stage);
 	mmcehd_stage = NULL;

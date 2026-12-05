@@ -112,7 +112,7 @@ static inline struct mmcefs_inode_info *MMCEFS_I(struct inode *inode)
  * fxio.c: fileXio RPC client.  All return a negative errno on failure and
  * must be called with fx_lock() held.
  */
-#define FX_IOBUF	8192	/* largest fx_read()/fx_write() transfer */
+#define FX_IOBUF	32768	/* largest fx_read()/fx_write() transfer */
 extern int fx_init(void);		/* module init/exit, no lock */
 extern void fx_exit(void);
 extern void fx_lock(void);
